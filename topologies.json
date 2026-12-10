@@ -1,0 +1,539 @@
+{
+  "schema": 1,
+  "registry_revision": "1.0.0-1",
+  "min_synapse_version": "1.120.0",
+  "worker_roles": {
+    "generic": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 8083,
+      "min_count": 0,
+      "max_count": 8,
+      "mounts_media": false,
+      "ram_estimate_mib": 320,
+      "cpu_estimate_cores": 0.5,
+      "pg_conns_default": 10,
+      "routing_affinity": "request",
+      "description": "Combined client sync, client read, and inbound federation worker."
+    },
+    "client": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 8083,
+      "min_count": 0,
+      "max_count": 8,
+      "mounts_media": false,
+      "ram_estimate_mib": 300,
+      "cpu_estimate_cores": 0.5,
+      "pg_conns_default": 10,
+      "routing_affinity": "request",
+      "description": "Dedicated client sync, client read, device, and key query worker."
+    },
+    "federation_reader": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 8084,
+      "min_count": 0,
+      "max_count": 4,
+      "mounts_media": false,
+      "ram_estimate_mib": 320,
+      "cpu_estimate_cores": 0.5,
+      "pg_conns_default": 10,
+      "routing_affinity": "request",
+      "description": "Dedicated inbound federation and server key query worker."
+    },
+    "federation_sender": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 9093,
+      "min_count": 0,
+      "max_count": 4,
+      "mounts_media": false,
+      "ram_estimate_mib": 256,
+      "cpu_estimate_cores": 0.4,
+      "pg_conns_default": 8,
+      "routing_affinity": "sharded",
+      "description": "Dedicated sharded outbound federation delivery worker."
+    },
+    "event_persister": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 8086,
+      "min_count": 0,
+      "max_count": 4,
+      "mounts_media": false,
+      "ram_estimate_mib": 384,
+      "cpu_estimate_cores": 0.75,
+      "pg_conns_default": 10,
+      "routing_affinity": "room_id",
+      "description": "Dedicated event persistence worker handling stream_writers.events, receipts, device_lists, and thread_subscriptions."
+    },
+    "media": {
+      "synapse_app": "synapse.app.media_repository",
+      "health_port": 8085,
+      "min_count": 0,
+      "max_count": 1,
+      "mounts_media": true,
+      "ram_estimate_mib": 384,
+      "cpu_estimate_cores": 0.5,
+      "pg_conns_default": 8,
+      "routing_affinity": "path",
+      "description": "Dedicated media repository worker handling uploads, downloads, thumbnails, and URL previews with exclusive read-write access to MEDIA_DIR."
+    },
+    "appservice": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 9093,
+      "min_count": 0,
+      "max_count": 1,
+      "mounts_media": false,
+      "ram_estimate_mib": 224,
+      "cpu_estimate_cores": 0.3,
+      "pg_conns_default": 8,
+      "routing_affinity": "none",
+      "description": "Dedicated application service notification worker isolating bridge and bot transaction delivery."
+    },
+    "background": {
+      "synapse_app": "synapse.app.generic_worker",
+      "health_port": 9093,
+      "min_count": 0,
+      "max_count": 1,
+      "mounts_media": false,
+      "ram_estimate_mib": 256,
+      "cpu_estimate_cores": 0.4,
+      "pg_conns_default": 8,
+      "routing_affinity": "none",
+      "description": "Dedicated background tasks, pushers, user directory, and single-writer ephemeral stream worker."
+    }
+  },
+  "presets": [
+    {
+      "id": "standard",
+      "name": "Standard (Monolith)",
+      "summary": "Single monolithic Synapse process with no workers and no Redis replication bus.",
+      "intended_workload": "Personal, family, and small private servers with light federation and low concurrent device counts.",
+      "requires_redis": false,
+      "roles": {
+        "generic": 0,
+        "client": 0,
+        "federation_reader": 0,
+        "federation_sender": 0,
+        "event_persister": 0,
+        "media": 0,
+        "appservice": 0,
+        "background": 0
+      },
+      "stream_writers": {},
+      "db_cp_min": 5,
+      "db_cp_max": 10,
+      "est_ram_mib_min": 512,
+      "est_ram_mib_max": 1536,
+      "est_cpu_cores": 1,
+      "min_host_ram_mib": 1024,
+      "min_host_cpus": 1,
+      "benefits": [
+        "Lowest memory footprint and fewest PostgreSQL connections.",
+        "Zero Redis or HTTP replication overhead.",
+        "Simplest container layout for monitoring, backups, and troubleshooting."
+      ],
+      "bottlenecks": [
+        "Single Python process contends between client /sync, federation traffic, media thumbnailing, and background jobs."
+      ],
+      "tradeoffs": [
+        "Large federated rooms, heavy media uploads, or bridge backfill bursts can briefly stall client /sync."
+      ],
+      "unsuitable_when": [
+        "Participating in very large federated rooms causes sustained /sync latency.",
+        "Heavy multi-device concurrency, media volume, or multi-bridge traffic saturates one CPU core."
+      ],
+      "scaling_paths": [
+        "lightweight",
+        "federation",
+        "bridge",
+        "balanced"
+      ],
+      "migration_notes": "Switching from standard to any worker preset starts a Redis replication bus and restarts Synapse (~20-40s brief interruption)."
+    },
+    {
+      "id": "lightweight",
+      "name": "Lightweight",
+      "summary": "One combined generic worker offloading client /sync, reads, inbound federation, and background duties.",
+      "intended_workload": "Small 2-4 GiB RAM hosts that experience /sync stutter from background jobs or moderate federation.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 1,
+        "client": 0,
+        "federation_reader": 0,
+        "federation_sender": 0,
+        "event_persister": 0,
+        "media": 0,
+        "appservice": 0,
+        "background": 0
+      },
+      "stream_writers": {},
+      "db_cp_min": 5,
+      "db_cp_max": 10,
+      "est_ram_mib_min": 1024,
+      "est_ram_mib_max": 2048,
+      "est_cpu_cores": 2,
+      "min_host_ram_mib": 2048,
+      "min_host_cpus": 2,
+      "benefits": [
+        "Adds only one Synapse worker process plus Valkey to keep RAM and PostgreSQL connections low.",
+        "Offloads /sync, client reads, inbound federation, background tasks, pushers, user directory, and appservice notifications from main."
+      ],
+      "bottlenecks": [
+        "Event persistence, outbound federation, and media handling remain on Synapse main.",
+        "Single generic worker handles both client reads and inbound federation."
+      ],
+      "tradeoffs": [
+        "On quiet servers with under 2 GiB RAM, the extra Python process and Valkey reduce Linux page cache available to PostgreSQL."
+      ],
+      "unsuitable_when": [
+        "Host has less than 2 GiB RAM total (monolithic standard is preferable).",
+        "Heavy federation bursts or large media traffic require dedicated role isolation."
+      ],
+      "scaling_paths": [
+        "client",
+        "federation",
+        "balanced"
+      ],
+      "migration_notes": "Scaling up from lightweight restarts Synapse main to update instance_map and creates the additional role workers."
+    },
+    {
+      "id": "client",
+      "name": "Client-Focused",
+      "summary": "Two dedicated client/sync workers plus a background worker handling ephemeral streams.",
+      "intended_workload": "Active local user bases with many concurrent desktop and mobile devices issuing frequent /sync, key, and device requests.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 0,
+        "client": 2,
+        "federation_reader": 0,
+        "federation_sender": 0,
+        "event_persister": 0,
+        "media": 0,
+        "appservice": 0,
+        "background": 1
+      },
+      "stream_writers": {
+        "account_data": ["background_worker"],
+        "presence": ["background_worker"]
+      },
+      "db_cp_min": 5,
+      "db_cp_max": 10,
+      "est_ram_mib_min": 1843,
+      "est_ram_mib_max": 3584,
+      "est_cpu_cores": 4,
+      "min_host_ram_mib": 3072,
+      "min_host_cpus": 4,
+      "benefits": [
+        "Horizontally load-balances /sync, client reads, /keys/*, and /devices across two dedicated client workers.",
+        "Offloads account data, presence, and background duties to a dedicated background worker while keeping direct-write streams on main."
+      ],
+      "bottlenecks": [
+        "Inbound and outbound federation, event persistence, and media uploads still run on Synapse main."
+      ],
+      "tradeoffs": [
+        "Uses 3 worker processes (~40 PostgreSQL connections across Synapse processes at cp_max=10)."
+      ],
+      "unsuitable_when": [
+        "Primary server load comes from heavy federation or large media uploads rather than local client concurrency."
+      ],
+      "scaling_paths": [
+        "balanced",
+        "high-throughput",
+        "custom"
+      ],
+      "migration_notes": "Switching into or out of client performs a coordinated restart of Synapse main and workers so stream_writers remain consistent."
+    },
+    {
+      "id": "federation",
+      "name": "Federation-Focused",
+      "summary": "Dedicated inbound federation readers, sharded outbound federation senders, and an event persister.",
+      "intended_workload": "Heavily federated homeservers, including single-user personal servers participating in large public Matrix rooms.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 0,
+        "client": 0,
+        "federation_reader": 2,
+        "federation_sender": 2,
+        "event_persister": 1,
+        "media": 0,
+        "appservice": 0,
+        "background": 0
+      },
+      "stream_writers": {
+        "events": ["event_persister_1"],
+        "receipts": ["event_persister_1"],
+        "device_lists": ["event_persister_1"],
+        "thread_subscriptions": ["event_persister_1"]
+      },
+      "db_cp_min": 5,
+      "db_cp_max": 8,
+      "est_ram_mib_min": 2560,
+      "est_ram_mib_max": 5120,
+      "est_cpu_cores": 4,
+      "min_host_ram_mib": 4096,
+      "min_host_cpus": 4,
+      "benefits": [
+        "Isolates inbound federation bursts and remote key queries on two dedicated federation readers.",
+        "Shards outbound federation delivery and remote backoff queues across two federation senders.",
+        "Moves event DAG persistence, receipts, device lists, and thread subscriptions onto a dedicated event persister so local client /sync on main stays responsive."
+      ],
+      "bottlenecks": [
+        "Media uploads, thumbnails, and local client /sync remain on Synapse main."
+      ],
+      "tradeoffs": [
+        "Runs 5 worker processes; auto-tunes database cp_max to 8 to keep PostgreSQL connection count bounded."
+      ],
+      "unsuitable_when": [
+        "ENABLE_FEDERATION=false (federation workers stay idle; choose standard or client instead).",
+        "Host has fewer than 4 vCPUs or less than 4 GiB RAM."
+      ],
+      "scaling_paths": [
+        "balanced",
+        "high-throughput",
+        "custom"
+      ],
+      "migration_notes": "Coordinated Synapse restart required to move stream_writers.events and federation_sender_instances atomically."
+    },
+    {
+      "id": "media",
+      "name": "Media-Focused",
+      "summary": "Dedicated media repository worker with exclusive media storage access, plus client and background workers.",
+      "intended_workload": "Photo, video, voice note, and URL-preview heavy servers where thumbnailing and large transfers stall messaging.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 0,
+        "client": 1,
+        "federation_reader": 0,
+        "federation_sender": 0,
+        "event_persister": 0,
+        "media": 1,
+        "appservice": 0,
+        "background": 1
+      },
+      "stream_writers": {},
+      "db_cp_min": 5,
+      "db_cp_max": 10,
+      "est_ram_mib_min": 1843,
+      "est_ram_mib_max": 4096,
+      "est_cpu_cores": 4,
+      "min_host_ram_mib": 3072,
+      "min_host_cpus": 4,
+      "benefits": [
+        "CPU-intensive image thumbnailing and large upload/download I/O run exclusively in synapse-media-worker.",
+        "MEDIA_DIR is mounted read-write only on synapse-media-worker and omitted from all other workers.",
+        "Internal bridges and bots automatically route media through edge:18008."
+      ],
+      "bottlenecks": [
+        "Slow underlying storage IOPS or network bandwidth cannot be bypassed by adding worker processes.",
+        "Heavy federation or high event-write bursts still run on main."
+      ],
+      "tradeoffs": [
+        "Bridges and bots switch internal homeserver URL to edge:18008 when enabling or disabling the media worker."
+      ],
+      "unsuitable_when": [
+        "Low media volume on memory-constrained hosts."
+      ],
+      "scaling_paths": [
+        "balanced",
+        "high-throughput",
+        "custom"
+      ],
+      "migration_notes": "Toggling the media worker restarts Synapse and updates internal homeserver routing for enabled bridges and bots."
+    },
+    {
+      "id": "bridge",
+      "name": "Bridge-Focused",
+      "summary": "Dedicated appservice worker, event persister, client worker, and media worker for bridge-heavy servers.",
+      "intended_workload": "Multi-bridge deployments (WhatsApp, Signal, Telegram, Discord, Slack, IRC, Email, Hookshot) with history backfill and high bridged-room volume.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 0,
+        "client": 1,
+        "federation_reader": 0,
+        "federation_sender": 0,
+        "event_persister": 1,
+        "media": 1,
+        "appservice": 1,
+        "background": 0
+      },
+      "stream_writers": {
+        "events": ["event_persister_1"],
+        "receipts": ["event_persister_1"],
+        "device_lists": ["event_persister_1"],
+        "thread_subscriptions": ["event_persister_1"]
+      },
+      "db_cp_min": 5,
+      "db_cp_max": 10,
+      "est_ram_mib_min": 2253,
+      "est_ram_mib_max": 4608,
+      "est_cpu_cores": 4,
+      "min_host_ram_mib": 4096,
+      "min_host_cpus": 4,
+      "benefits": [
+        "Isolates application service transaction pushing on a dedicated appservice worker.",
+        "Absorbs bridge history backfill writes on a dedicated event persister.",
+        "Offloads bridged media uploads and downloads through edge:18008 to a dedicated media worker while keeping human /sync responsive on a dedicated client worker."
+      ],
+      "bottlenecks": [
+        "Single-threaded bridge event loops, bridge-side SQLite or PostgreSQL locks, upstream platform API rate limits, and double-puppeting token latency are outside Synapse workers."
+      ],
+      "tradeoffs": [
+        "Omits a dedicated outbound federation sender so memory stays focused on bridge isolation."
+      ],
+      "unsuitable_when": [
+        "No bridges or Hookshot integrations are enabled."
+      ],
+      "scaling_paths": [
+        "balanced",
+        "high-throughput",
+        "custom"
+      ],
+      "migration_notes": "Coordinated Synapse restart required for stream_writers.events and media worker routing; bridges update internal homeserver URL when media worker toggles."
+    },
+    {
+      "id": "balanced",
+      "name": "Balanced Community",
+      "summary": "All-around separation across generic client/federation workers, event persistence, outbound federation, media, and background tasks.",
+      "intended_workload": "Growing communities with mixed local clients, active federation, media sharing, and bridges.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 2,
+        "client": 0,
+        "federation_reader": 0,
+        "federation_sender": 1,
+        "event_persister": 1,
+        "media": 1,
+        "appservice": 0,
+        "background": 1
+      },
+      "stream_writers": {
+        "events": ["event_persister_1"],
+        "receipts": ["event_persister_1"],
+        "device_lists": ["event_persister_1"],
+        "thread_subscriptions": ["event_persister_1"],
+        "account_data": ["background_worker"],
+        "presence": ["background_worker"]
+      },
+      "db_cp_min": 5,
+      "db_cp_max": 8,
+      "est_ram_mib_min": 3072,
+      "est_ram_mib_max": 6144,
+      "est_cpu_cores": 6,
+      "min_host_ram_mib": 6144,
+      "min_host_cpus": 4,
+      "benefits": [
+        "Separates client/inbound traffic, event persistence, outbound federation, media, and background/ephemeral streams into dedicated processes.",
+        "Auto-tunes database cp_max to 8 to keep aggregate PostgreSQL connections moderate (~56 across Synapse processes)."
+      ],
+      "bottlenecks": [
+        "Single event persister and single outbound federation sender may saturate under sustained high-concurrency bursts."
+      ],
+      "tradeoffs": [
+        "Requires ~3-6 GiB RAM for Synapse and Redis and benefits from a /27 or larger internal Docker subnet when many integrations are enabled."
+      ],
+      "unsuitable_when": [
+        "Host has less than 4 GiB RAM or fewer than 4 vCPUs."
+      ],
+      "scaling_paths": [
+        "high-throughput",
+        "custom"
+      ],
+      "migration_notes": "Coordinated restart of Synapse main and workers (~20-35s); unrelated web clients and MAS stay running."
+    },
+    {
+      "id": "high-throughput",
+      "name": "High Throughput",
+      "summary": "Multi-writer sharded event persisters, sharded federation readers and senders, three client workers, plus dedicated media, appservice, and background workers.",
+      "intended_workload": "High-concurrency single-host deployments with large federated rooms, active bridges, and sustained event write throughput.",
+      "requires_redis": true,
+      "roles": {
+        "generic": 0,
+        "client": 3,
+        "federation_reader": 2,
+        "federation_sender": 2,
+        "event_persister": 2,
+        "media": 1,
+        "appservice": 1,
+        "background": 1
+      },
+      "stream_writers": {
+        "events": ["event_persister_1", "event_persister_2"],
+        "receipts": ["event_persister_1", "event_persister_2"],
+        "device_lists": ["event_persister_1", "event_persister_2"],
+        "thread_subscriptions": ["event_persister_1", "event_persister_2"],
+        "account_data": ["background_worker"],
+        "presence": ["background_worker"]
+      },
+      "db_cp_min": 5,
+      "db_cp_max": 7,
+      "est_ram_mib_min": 6144,
+      "est_ram_mib_max": 12288,
+      "est_cpu_cores": 8,
+      "min_host_ram_mib": 8192,
+      "min_host_cpus": 8,
+      "benefits": [
+        "Shards event persistence across two event_persister workers for multi-room write parallelism.",
+        "Separates client sync (3 workers), inbound federation (2), outbound federation (2), media, appservices, and background ephemeral streams completely.",
+        "Auto-tunes database cp_max to 7 so 13 Synapse processes stay around 91 PostgreSQL connections."
+      ],
+      "bottlenecks": [
+        "PostgreSQL CPU, storage IOPS, and max_connections become the primary single-host ceiling.",
+        "Redis pub/sub replication fan-out scales with total worker process count."
+      ],
+      "tradeoffs": [
+        "Over-sharding on modest hosts degrades latency via CPU context-switching, memory pressure, and PostgreSQL connection contention."
+      ],
+      "unsuitable_when": [
+        "Host has less than 8 GiB RAM or fewer than 6-8 vCPUs.",
+        "External PostgreSQL cannot accommodate ~150+ total connections."
+      ],
+      "scaling_paths": [
+        "custom"
+      ],
+      "migration_notes": "Coordinated stop and restart of Synapse main and all workers required; bundled PostgreSQL max_connections increases automatically."
+    },
+    {
+      "id": "custom",
+      "name": "Custom",
+      "summary": "Operator-defined per-role worker counts (up to 16 total workers) with automatic networking, secrets, replication, and routing.",
+      "intended_workload": "Operators with specific workload bottlenecks who want direct control over individual worker role counts and resource limits.",
+      "requires_redis": false,
+      "roles": {
+        "generic": 0,
+        "client": 0,
+        "federation_reader": 0,
+        "federation_sender": 0,
+        "event_persister": 0,
+        "media": 0,
+        "appservice": 0,
+        "background": 0
+      },
+      "stream_writers": {},
+      "db_cp_min": 5,
+      "db_cp_max": 10,
+      "est_ram_mib_min": 512,
+      "est_ram_mib_max": 12288,
+      "est_cpu_cores": 2,
+      "min_host_ram_mib": 1024,
+      "min_host_cpus": 1,
+      "benefits": [
+        "Full control over each worker role count, stream writer offloading mode, database pool bounds, and container CPU/memory limits.",
+        "Retains 100% automatic Docker networking, secret generation, replication config, and edge routing.",
+        "Can be saved and reused as a named topology (custom:<name>) via 'eigenmatrix topology save-custom'."
+      ],
+      "bottlenecks": [
+        "Depends on chosen role mix, host CPU/RAM headroom, and PostgreSQL capacity."
+      ],
+      "tradeoffs": [
+        "Requires manual judgment to avoid over-provisioning worker processes for the host hardware."
+      ],
+      "unsuitable_when": [
+        "A built-in workload preset already matches the server's traffic profile."
+      ],
+      "scaling_paths": [
+        "standard",
+        "balanced",
+        "high-throughput"
+      ],
+      "migration_notes": "Requires Redis automatically whenever total configured workers is greater than 0."
+    }
+  ]
+}

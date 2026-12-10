@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# eigenmatrix - set up and run a Matrix homeserver with Docker Compose.
+#
+# Reads config.env, generates everything else (secrets and the signing key
+# into the secrets folder, SECRETS_DIR; service configuration and a compose
+# file into DATA_DIR), and drives docker compose.
+# Safe to re-run: `init` never overwrites secrets or the signing key.
+# Needs bash 4.4 or newer (docs/hosts.md): checked first, in a form any bash
+# reads, before bash reads the rest, which an older one cannot run.
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ] \
+   || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
+  echo "error: eigenmatrix needs bash 4.4 or newer; this is bash ${BASH_VERSION:-(unknown)}. See docs/hosts.md." >&2
+  exit 1
+fi
+set -euo pipefail
+# Whatever umask the caller has (root's shell has 0000 on some systems), what eigenmatrix
+# creates is private to its owner unless PERMISSIONS (below) gives it a wider
+# mode, which is then set explicitly.
+umask 077
+
+# This tool's version: 'eigenmatrix version' shows it, with the git commit of
+# the checkout; status and doctor show it first, and a backup records it.
+EIGENMATRIX_VERSION=1.0.0
+
+# A run started again by relaunch (below) has the lock already: the same
+# open file as fd 9 (EIGENMATRIX_LOCK_FD=9:<pid>), the count of times it
+# started again (EIGENMATRIX_RELAUNCHED=<n>:<pid>) and what it said before the
+# lock (EIGENMATRIX_SAID). Each counts only with this process's own ID in it,
+# which exec keeps: a caller that sets them, with a lock of its own on fd 9,
+# does not hand that lock over. Taken first thing and unset, so that no
+# program eigenmatrix runs gets them.
+LOCK_HANDED=0; [ "${EIGENMATRIX_LOCK_FD:-}" != "9:$$" ] || LOCK_HANDED=1
+RELAUNCHED=0; SAID_BEFORE=""
+if [[ ${EIGENMATRIX_RELAUNCHED:-} =~ ^([1-9]):([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" = "$$" ]; then
+  RELAUNCHED="${BASH_REMATCH[1]}"; SAID_BEFORE="${EIGENMATRIX_SAID:-}"
+fi
+unset EIGENMATRIX_LOCK_FD EIGENMATRIX_RELAUNCHED EIGENMATRIX_SAID
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+EIGENMATRIX_SCRIPT="$SELF_DIR/${BASH_SOURCE[0]##*/}"
+CONFIG_FILE="${EIGENMATRIX_CONFIG:-$SELF_DIR/config.env}"
+# Optional integrations (bridges) have a settings file of their own, next to
+# the config file. It need not exist: without it every integration is off.
+INTEGRATIONS_FILE="${EIGENMATRIX_INTEGRATIONS:-$(dirname "$CONFIG_FILE")/integrations.env}"
+# The release's component manifest (components.lock, next to the script).
+MANIFEST_FILE="${EIGENMATRIX_MANIFEST:-$SELF_DIR/components.lock}"
+# The release's compatibility metadata (release.json, next to the script).
+RELEASE_FILE="${EIGENMATRIX_RELEASE:-$SELF_DIR/release.json}"
+# The Synapse worker topology preset registry (topologies.json, next to the script).
+TOPOLOGIES_FILE="${EIGENMATRIX_TOPOLOGIES:-$SELF_DIR/topologies.json}"
+# Your own additions to the generated configuration (docs/customizing.md):
+# the folder custom/ next to the config file. It need not exist.
+CUSTOM_DIR="$(dirname "$CONFIG_FILE")/custom"
+# Pictures and pages Element Web serves at /custom/ (docs/clients.md).
+CUSTOM_ASSETS="$CUSTOM_DIR/element-assets"
+
+# Bridges this tool can set up.
+KNOWN_BRIDGES="whatsapp signal telegram discord slack gmessages meta twitter bluesky linkedin imessage gvoice irc steam email"
+
+# Web clients this tool can run on simultaneous distinct subdomains.
+KNOWN_CLIENTS="element hydrogen cinny sable schildichat fluffychat commet wizardchat"
+EXTRA_CLIENTS="hydrogen cinny sable schildichat fluffychat commet wizardchat"
+
+# Load modular libraries from $SELF_DIR/lib/*.sh (fail-closed: no symlinks,
+# regular files only, owned by root when eigenmatrix runs as root).
+_em_lib_dir="$SELF_DIR/lib"
+if [ ! -d "$_em_lib_dir" ] || [ -L "$_em_lib_dir" ]; then
+  echo "error: eigenmatrix library folder is missing or invalid: $_em_lib_dir" >&2
+  exit 1
+fi
+if [ "$(id -u)" = 0 ]; then
+  _em_uid="$(stat -c %u -- "$_em_lib_dir" 2>/dev/null || echo "")"
+  if [ "$_em_uid" != 0 ]; then
+    echo "error: refusing $_em_lib_dir: eigenmatrix runs as root, but $_em_lib_dir is owned by UID ${_em_uid:-unknown} (fix: chown -R root: $_em_lib_dir)" >&2
+    exit 1
+  fi
+fi
+_em_lib_count=0
+for _em_mod in "$_em_lib_dir"/[0-9][0-9]-*.sh; do
+  if [ ! -f "$_em_mod" ] || [ -L "$_em_mod" ]; then
+    echo "error: refusing library file $_em_mod: missing, symlink, or not a regular file" >&2
+    exit 1
+  fi
+  if [ "$(id -u)" = 0 ]; then
+    _em_uid="$(stat -c %u -- "$_em_mod" 2>/dev/null || echo "")"
+    if [ "$_em_uid" != 0 ]; then
+      echo "error: refusing $_em_mod: eigenmatrix runs as root, but $_em_mod is owned by UID ${_em_uid:-unknown} (fix: chown -R root: $_em_lib_dir)" >&2
+      exit 1
+    fi
+  fi
+  # shellcheck source=/dev/null
+  . "$_em_mod"
+  _em_lib_count=$((_em_lib_count + 1))
+done
+if [ "$_em_lib_count" -eq 0 ]; then
+  echo "error: no eigenmatrix library modules found in $_em_lib_dir" >&2
+  exit 1
+fi
+unset _em_lib_dir _em_mod _em_uid _em_lib_count
+
+main "$@"

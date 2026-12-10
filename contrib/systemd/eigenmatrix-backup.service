@@ -1,0 +1,32 @@
+# Eigenmatrix: one 'eigenmatrix backup', started by eigenmatrix-backup.timer
+# (the nightly schedule). The same as the cron entry in
+# docs/backups.md#on-a-schedule, for a host with systemd.
+#
+# Install both, as root, with the path of your checkout in the ExecStart line
+# (and EIGENMATRIX_CONFIG if config.env is not next to eigenmatrix):
+#
+#   cp contrib/systemd/eigenmatrix-backup.service contrib/systemd/eigenmatrix-backup.timer /etc/systemd/system/
+#   systemctl edit --full eigenmatrix-backup.service
+#   systemctl daemon-reload
+#   systemctl enable --now eigenmatrix-backup.timer
+#
+# 'backup' exits non-zero on any failure: the unit is then "failed", which
+# 'systemctl --failed' and a monitoring tool see. What it said:
+# journalctl -u eigenmatrix-backup.service (no secret). When the last run
+# was and when the next is: systemctl list-timers eigenmatrix-backup.timer.
+# Checked with systemd-analyze verify; not run on a schedule (docs/hosts.md).
+
+[Unit]
+Description=Back up the Matrix server (Eigenmatrix)
+# Docker installed as a snap is snap.docker.dockerd.service: put that name
+# in Requires= and After=.
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+#Environment=EIGENMATRIX_CONFIG=/opt/eigenmatrix/config.env
+ExecStart=/opt/eigenmatrix/eigenmatrix backup
+# A coordinated backup (BACKUP_COORDINATED=true) stops and starts services.
+TimeoutStartSec=6h
+UMask=0077

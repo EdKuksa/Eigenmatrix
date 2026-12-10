@@ -1,0 +1,21 @@
+# Your server's settings and all of its state stay out of git.
+config.env
+integrations.env
+*.env
+*.env.from-backup
+!config.example.env
+!integrations.example.env
+data/
+backups/
+*.key
+*.pem
+.DS_Store
+.tools/
+custom/
+custom.from-backup/
+.custom-restore.*/
+.restore-config.*/
+.config-backups/
+# The stamp naming the server a settings file runs (docs/files.md).
+*.env.server
+*.env.backup-enc-declined

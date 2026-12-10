@@ -1,0 +1,14 @@
+# Eigenmatrix: when eigenmatrix-backup.service runs. Every night at 03:17;
+# Persistent=true runs a backup the machine was off for at its next start.
+# See eigenmatrix-backup.service for how to install both.
+
+[Unit]
+Description=Back up the Matrix server every night (Eigenmatrix)
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

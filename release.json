@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version": "1.0.0",
+  "config_schema": 1,
+  "state_schema": 1,
+  "backup_format": 1,
+  "min_upgrade_from": "1.0.0",
+  "supported_postgres_majors": [17, 18],
+  "breaking_changes": [],
+  "artifacts": {
+    "commet_web": {
+      "version": "v0.5.2",
+      "url": "https://github.com/commetchat/commet/releases/download/v0.5.2/commet-web.tar.gz",
+      "sha256": "d367322aafbbddfaf7df030968afe1d3845c9d5d216cf102440571738d4c27c5"
+    }
+  }
+}
